@@ -14,6 +14,7 @@ use OCA\FullTextSearch_Elasticsearch\Exceptions\ConfigurationException;
 use OCA\FullTextSearch_Elasticsearch\Model\SearchEngine;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorMode;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorSearchMode;
+use OCA\FullTextSearch_Elasticsearch\Model\VectorType;
 use OCP\AppFramework\Services\IAppConfig;
 
 /**
@@ -55,6 +56,9 @@ class ConfigService {
 			ConfigLexicon::VECTOR_CHUNK_OVERLAP => $this->appConfig->getAppValueInt(ConfigLexicon::VECTOR_CHUNK_OVERLAP),
 			ConfigLexicon::VECTOR_MAX_CHUNKS => $this->appConfig->getAppValueInt(ConfigLexicon::VECTOR_MAX_CHUNKS),
 			ConfigLexicon::NATIVE_MODEL_ID => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_MODEL_ID),
+			ConfigLexicon::VECTOR_TYPE => $this->getVectorType()->value,
+			ConfigLexicon::NATIVE_QUERY_MODEL_ID => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_QUERY_MODEL_ID),
+			ConfigLexicon::NATIVE_QUERY_ANALYZER => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_QUERY_ANALYZER),
 			ConfigLexicon::EMBEDDING_API_URL => $this->appConfig->getAppValueString(ConfigLexicon::EMBEDDING_API_URL),
 			ConfigLexicon::EMBEDDING_API_KEY => ($this->getEmbeddingApiKey() === '') ? '' : self::SECRET_MASK,
 			ConfigLexicon::EMBEDDING_MODEL => $this->appConfig->getAppValueString(ConfigLexicon::EMBEDDING_MODEL),
@@ -89,6 +93,8 @@ class ConfigService {
 				case ConfigLexicon::ELASTIC_INDEX:
 				case ConfigLexicon::ANALYZER_TOKENIZER:
 				case ConfigLexicon::NATIVE_MODEL_ID:
+				case ConfigLexicon::NATIVE_QUERY_MODEL_ID:
+				case ConfigLexicon::NATIVE_QUERY_ANALYZER:
 				case ConfigLexicon::EMBEDDING_API_URL:
 				case ConfigLexicon::EMBEDDING_MODEL:
 					$this->appConfig->setAppValueString($k, trim((string)$save[$k]));
@@ -108,6 +114,10 @@ class ConfigService {
 
 				case ConfigLexicon::VECTOR_MODE:
 					$this->appConfig->setAppValueString($k, (VectorMode::tryFrom((string)$save[$k]) ?? VectorMode::DISABLED)->value);
+					break;
+
+				case ConfigLexicon::VECTOR_TYPE:
+					$this->appConfig->setAppValueString($k, (VectorType::tryFrom((string)$save[$k]) ?? VectorType::DENSE)->value);
 					break;
 
 				case ConfigLexicon::VECTOR_SEARCH_MODE:
@@ -167,6 +177,11 @@ class ConfigService {
 	public function getVectorMode(): VectorMode {
 		return VectorMode::tryFrom($this->appConfig->getAppValueString(ConfigLexicon::VECTOR_MODE))
 			?? VectorMode::DISABLED;
+	}
+
+	public function getVectorType(): VectorType {
+		return VectorType::tryFrom($this->appConfig->getAppValueString(ConfigLexicon::VECTOR_TYPE))
+			?? VectorType::DENSE;
 	}
 
 	public function getVectorSearchMode(): VectorSearchMode {

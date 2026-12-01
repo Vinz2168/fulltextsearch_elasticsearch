@@ -77,11 +77,33 @@
 							@blur="saveSettings" />
 					</template>
 
+					<NcSelect
+						v-if="config.vector_mode === 'native' && config.search_engine !== 'elasticsearch'"
+						v-model="vectorType"
+						:inputLabel="t('fulltextsearch_elasticsearch', 'Vector type (OpenSearch)')"
+						:options="vectorTypeOptions"
+						:clearable="false"
+						@update:modelValue="saveSettings" />
+
 					<NcTextField
 						v-if="config.vector_mode === 'native'"
 						v-model="config.native_model_id"
 						:label="t('fulltextsearch_elasticsearch', 'Model ID / inference endpoint')"
-						:helperText="t('fulltextsearch_elasticsearch', 'OpenSearch: ID of a deployed ML Commons model. Elasticsearch: ID of an inference endpoint (semantic_text).')"
+						:helperText="t('fulltextsearch_elasticsearch', 'OpenSearch: ID of a deployed ML Commons model, used to encode the documents. Elasticsearch: ID of an inference endpoint (semantic_text).')"
+						@blur="saveSettings" />
+
+					<NcTextField
+						v-if="config.vector_mode === 'native' && config.search_engine !== 'elasticsearch'"
+						v-model="config.native_query_model_id"
+						:label="t('fulltextsearch_elasticsearch', '[Asymmetric models] Query model ID')"
+						:helperText="t('fulltextsearch_elasticsearch', 'ML Commons model encoding the search queries, if different from the document model (ie. the query encoder of opensearch-neural-sparse-encoding-asym-v1).')"
+						@blur="saveSettings" />
+
+					<NcTextField
+						v-if="isSparse"
+						v-model="config.native_query_analyzer"
+						:label="t('fulltextsearch_elasticsearch', '[Inference-free models] Query analyzer')"
+						:helperText="t('fulltextsearch_elasticsearch', 'Tokenize the queries with an analyzer instead of a model (ie. bert-uncased for the opensearch-neural-sparse-encoding-doc models).')"
 						@blur="saveSettings" />
 
 					<NcInputField
@@ -101,7 +123,7 @@
 						@blur="saveSettings" />
 
 					<NcInputField
-						v-if="config.vector_mode === 'external' || config.search_engine !== 'elasticsearch'"
+						v-if="!isSparse && (config.vector_mode === 'external' || config.search_engine !== 'elasticsearch')"
 						v-model="config.vector_min_similarity"
 						type="number"
 						min="0"
@@ -179,6 +201,11 @@ const vectorModeOptions: IOption[] = [
 	{ id: 'native', label: t('fulltextsearch_elasticsearch', 'Native pipeline of the search engine') },
 ]
 
+const vectorTypeOptions: IOption[] = [
+	{ id: 'dense', label: t('fulltextsearch_elasticsearch', 'Dense (embeddings)') },
+	{ id: 'sparse', label: t('fulltextsearch_elasticsearch', 'Sparse (neural sparse, weighted tokens)') },
+]
+
 const vectorSearchModeOptions: IOption[] = [
 	{ id: 'hybrid', label: t('fulltextsearch_elasticsearch', 'Hybrid (full-text + vector)') },
 	{ id: 'semantic', label: t('fulltextsearch_elasticsearch', 'Vector only') },
@@ -190,7 +217,7 @@ const vectorSearchModeOptions: IOption[] = [
  * @param key setting
  * @param options available options
  */
-function optionModel(key: 'search_engine' | 'vector_mode' | 'vector_search_mode', options: IOption[]) {
+function optionModel(key: 'search_engine' | 'vector_mode' | 'vector_search_mode' | 'vector_type', options: IOption[]) {
 	return computed<IOption>({
 		get: () => options.find((option) => option.id === config.value[key]) ?? options[0]!,
 		set: (option: IOption | null) => {
@@ -204,9 +231,13 @@ function optionModel(key: 'search_engine' | 'vector_mode' | 'vector_search_mode'
 const searchEngine = optionModel('search_engine', searchEngineOptions)
 const vectorMode = optionModel('vector_mode', vectorModeOptions)
 const vectorSearchMode = optionModel('vector_search_mode', vectorSearchModeOptions)
+const vectorType = optionModel('vector_type', vectorTypeOptions)
+
+/** OpenSearch neural sparse: no dimension, no minimum similarity (dot product of weighted tokens) */
+const isSparse = computed(() => config.value.vector_mode === 'native' && config.value.search_engine !== 'elasticsearch' && config.value.vector_type === 'sparse')
 
 /** the dimension is not needed for Elasticsearch semantic_text fields */
-const showDimension = computed(() => config.value.vector_mode === 'external' || config.value.search_engine !== 'elasticsearch')
+const showDimension = computed(() => !isSparse.value && (config.value.vector_mode === 'external' || config.value.search_engine !== 'elasticsearch'))
 /** chunking is done by Nextcloud (external) or by the OpenSearch text_chunking processor */
 const showChunking = computed(() => config.value.vector_mode === 'external' || config.value.search_engine !== 'elasticsearch')
 
@@ -255,6 +286,9 @@ async function saveSettings(): Promise<void> {
 				vector_chunk_size: Number(config.value.vector_chunk_size),
 				vector_chunk_overlap: Number(config.value.vector_chunk_overlap),
 				native_model_id: config.value.native_model_id,
+				vector_type: config.value.vector_type,
+				native_query_model_id: config.value.native_query_model_id,
+				native_query_analyzer: config.value.native_query_analyzer,
 				embedding_api_url: config.value.embedding_api_url,
 				embedding_api_key: config.value.embedding_api_key,
 				embedding_model: config.value.embedding_model,

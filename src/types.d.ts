@@ -18,6 +18,9 @@ export interface IAdminSettingsConfig {
 	vector_chunk_overlap: number
 	vector_max_chunks: number
 	native_model_id: string
+	vector_type: 'dense' | 'sparse' | string
+	native_query_model_id: string
+	native_query_analyzer: string
 	embedding_api_url: string
 	/** masked (********) when a key is stored */
 	embedding_api_key: string

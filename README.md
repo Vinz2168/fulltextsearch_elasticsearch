@@ -61,6 +61,28 @@ The search engine generates the embeddings itself, nothing is sent from Nextclou
 occ fulltextsearch_elasticsearch:configure '{"vector_mode":"native","native_model_id":"<model id or inference id>","vector_dimension":768}'
 ```
 
+### OpenSearch neural sparse (asymmetric and inference-free models)
+
+With OpenSearch, the native mode also supports learned sparse models (`"vector_type":"sparse"`):
+each chunk is encoded as weighted tokens (with expansion, ie. _automobile_ also gives _car_,
+_vehicle_) by the `sparse_encoding` processor, and searched using the `neural_sparse` query.
+
+- **Asymmetric models**, like
+  [opensearch-neural-sparse-encoding-asym-v1](https://huggingface.co/opensearch-project/opensearch-neural-sparse-encoding-asym-v1):
+  deploy the document encoder and the query encoder as two ML Commons models; the documents are
+  encoded by `native_model_id`, the queries by `native_query_model_id`.
+- **Inference-free models** (`opensearch-neural-sparse-encoding-doc-*`): the queries are only
+  tokenized, set `native_query_analyzer` (ie. `bert-uncased`) instead of a query model.
+
+```bash
+occ fulltextsearch_elasticsearch:configure '{"vector_mode":"native","vector_type":"sparse","native_model_id":"<document model id>","native_query_model_id":"<query model id>"}'
+```
+
+`native_query_model_id` also works with asymmetric dense models. The score of sparse vectors is a
+dot product, `vector_min_similarity` does not apply to them.
+
+If the model is unavailable at search time, the search falls back to full-text search.
+
 ### Applying the settings
 
 Changing the vector settings changes the structure of the index (the admin overview shows a warning):

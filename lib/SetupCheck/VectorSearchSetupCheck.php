@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\FullTextSearch_Elasticsearch\SetupCheck;
 
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
+use OCA\FullTextSearch_Elasticsearch\Model\VectorType;
 use OCA\FullTextSearch_Elasticsearch\Platform\ElasticSearchPlatform;
 use OCA\FullTextSearch_Elasticsearch\Service\ConfigService;
 use OCA\FullTextSearch_Elasticsearch\Service\EmbeddingService;
@@ -52,6 +53,12 @@ class VectorSearchSetupCheck implements ISetupCheck {
 
 		try {
 			$this->platform->loadPlatform();
+
+			if ($this->configService->getVectorType() === VectorType::SPARSE && !$this->vectorService->isSparse()) {
+				return SetupResult::warning(
+					$this->l10n->t('Sparse vectors are only available with OpenSearch in native mode, dense vectors are used instead.')
+				);
+			}
 
 			if ($this->vectorService->isExternal()) {
 				if (!$this->embeddingService->isConfigured()) {

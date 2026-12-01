@@ -45,6 +45,12 @@ class ConfigLexicon implements ILexicon {
 	public const VECTOR_MAX_CHUNKS = 'vector_max_chunks';
 	/** OpenSearch ML Commons model id, or Elasticsearch inference endpoint id (native mode) */
 	public const NATIVE_MODEL_ID = 'native_model_id';
+	/** dense or sparse vectors (sparse: OpenSearch, native mode) */
+	public const VECTOR_TYPE = 'vector_type';
+	/** OpenSearch: model encoding the queries, when different from the model encoding the documents (asymmetric models) */
+	public const NATIVE_QUERY_MODEL_ID = 'native_query_model_id';
+	/** OpenSearch sparse: analyzer tokenizing the queries of inference-free models (ie. bert-uncased) */
+	public const NATIVE_QUERY_ANALYZER = 'native_query_analyzer';
 	/** OpenAI-compatible embedding API (external mode) */
 	public const EMBEDDING_API_URL = 'embedding_api_url';
 	public const EMBEDDING_API_KEY = 'embedding_api_key';
@@ -78,6 +84,9 @@ class ConfigLexicon implements ILexicon {
 			new Entry(key: self::VECTOR_CHUNK_OVERLAP, type: ValueType::INT, defaultRaw: 50, definition: 'overlap between two chunks (in words/tokens)', lazy: true),
 			new Entry(key: self::VECTOR_MAX_CHUNKS, type: ValueType::INT, defaultRaw: 100, definition: 'maximum number of chunks embedded per document (external mode)', lazy: true),
 			new Entry(key: self::NATIVE_MODEL_ID, type: ValueType::STRING, defaultRaw: '', definition: 'OpenSearch ML Commons model id, or Elasticsearch inference endpoint id', lazy: true),
+			new Entry(key: self::VECTOR_TYPE, type: ValueType::STRING, defaultRaw: 'dense', definition: 'dense or sparse vectors (sparse requires OpenSearch and the native mode)', lazy: true),
+			new Entry(key: self::NATIVE_QUERY_MODEL_ID, type: ValueType::STRING, defaultRaw: '', definition: 'OpenSearch model id encoding the queries, if different from native_model_id (asymmetric models)', lazy: true),
+			new Entry(key: self::NATIVE_QUERY_ANALYZER, type: ValueType::STRING, defaultRaw: '', definition: 'OpenSearch sparse: analyzer used for the queries of inference-free models, instead of a model', lazy: true),
 			new Entry(key: self::EMBEDDING_API_URL, type: ValueType::STRING, defaultRaw: '', definition: 'base url of an OpenAI-compatible embedding API (ie. http://localhost:11434/v1)', lazy: true),
 			new Entry(key: self::EMBEDDING_API_KEY, type: ValueType::STRING, defaultRaw: '', definition: 'API key of the embedding API', lazy: true, flags: IAppConfig::FLAG_SENSITIVE),
 			new Entry(key: self::EMBEDDING_MODEL, type: ValueType::STRING, defaultRaw: '', definition: 'embedding model name', lazy: true),

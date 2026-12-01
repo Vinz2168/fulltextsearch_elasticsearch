@@ -68,7 +68,7 @@ class SearchService {
 
 		try {
 			$this->logger->debug('Searching ES', ['params' => $query['params'] ?? []]);
-			$result = $client->search($query['params']);
+			$result = $this->search($client, $searchResult, $access, $query);
 		} catch (Exception $e) {
 			$this->logger->debug(
 				'exception while searching',
@@ -89,6 +89,34 @@ class SearchService {
 		}
 
 		$this->logger->debug('Search Result', ['searchResult' => $searchResult]);
+	}
+
+	/**
+	 * Native vector search: the search engine encodes the query using a model that might be
+	 * unavailable. In that case, the search is done again using full-text search only.
+	 *
+	 * @throws Exception
+	 */
+	private function search(
+		Client|Client8|OpenSearchClient $client,
+		ISearchResult $searchResult,
+		IDocumentAccess $access,
+		array $query,
+	): mixed {
+		try {
+			return $client->search($query['params']);
+		} catch (ServerResponseException|ServerResponseException8|ClientResponseException|ClientResponseException8 $e) {
+			if (!$this->vectorService->isNative()) {
+				throw $e;
+			}
+
+			$this->logger->warning('vector search failed, falling back to full-text search', ['exception' => $e]);
+			$fullText = $this->searchMappingService->generateSearchQuery(
+				$searchResult->getRequest(), $access, $searchResult->getProvider()->getId(), false
+			);
+
+			return $client->search($fullText['params']);
+		}
 	}
 
 	/**

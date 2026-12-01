@@ -13,6 +13,7 @@ use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\EmbeddingException;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorMode;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorSearchMode;
+use OCA\FullTextSearch_Elasticsearch\Model\VectorType;
 use Psr\Log\LoggerInterface;
 
 /**
@@ -25,11 +26,13 @@ use Psr\Log\LoggerInterface;
  * | external | both          | content_chunks: nested { text, embedding: knn_vector / dense_vector }          |
  * | native   | OpenSearch    | content_chunks: [text] + content_chunks_embedding: nested { knn: knn_vector }  |
  * | native   | Elasticsearch | content_semantic: semantic_text (chunking + embedding done by Elasticsearch)   |
+ * | native   | OpenSearch    | sparse: content_chunks: [text] + content_chunks_sparse: nested { sparse_encoding: rank_features } |
  */
 class VectorService {
 	public const FIELD_CHUNKS = 'content_chunks';
 	public const FIELD_CHUNKS_EMBEDDING = 'content_chunks_embedding';
 	public const FIELD_SEMANTIC = 'content_semantic';
+	public const FIELD_CHUNKS_SPARSE = 'content_chunks_sparse';
 	public const FIELD_EMBEDDING_ERROR = 'embedding_error';
 
 	/** pipeline generating the embeddings in native mode */
@@ -62,12 +65,21 @@ class VectorService {
 	}
 
 	/**
+	 * learned sparse vectors: OpenSearch neural sparse search, native mode only
+	 */
+	public function isSparse(): bool {
+		return $this->isNative()
+			&& $this->configService->isOpenSearch()
+			&& $this->configService->getVectorType() === VectorType::SPARSE;
+	}
+
+	/**
 	 * fields that must never be returned with search results
 	 *
 	 * @return string[]
 	 */
 	public function getVectorFields(): array {
-		return [self::FIELD_CHUNKS, self::FIELD_CHUNKS_EMBEDDING, self::FIELD_SEMANTIC, self::FIELD_EMBEDDING_ERROR];
+		return [self::FIELD_CHUNKS, self::FIELD_CHUNKS_EMBEDDING, self::FIELD_CHUNKS_SPARSE, self::FIELD_SEMANTIC, self::FIELD_EMBEDDING_ERROR];
 	}
 
 	/**
@@ -84,7 +96,9 @@ class VectorService {
 			$this->configService->getEngine()->value,
 		];
 
-		if ($this->isExternal() || $this->configService->isOpenSearch()) {
+		if ($this->isSparse()) {
+			$parts[] = VectorType::SPARSE->value;
+		} elseif ($this->isExternal() || $this->configService->isOpenSearch()) {
 			$parts[] = (string)$this->configService->getInt(ConfigLexicon::VECTOR_DIMENSION);
 		}
 		if ($this->isNative()) {
@@ -101,7 +115,7 @@ class VectorService {
 	 */
 	public function getIndexSettings(): array {
 		// OpenSearch: knn_vector fields require the k-NN plugin to be enabled on the index
-		if ($this->isEnabled() && $this->configService->isOpenSearch()) {
+		if ($this->isEnabled() && $this->configService->isOpenSearch() && !$this->isSparse()) {
 			return ['index.knn' => true];
 		}
 
@@ -125,6 +139,19 @@ class VectorService {
 			$properties[self::FIELD_SEMANTIC] = [
 				'type' => 'semantic_text',
 				'inference_id' => $this->configService->getString(ConfigLexicon::NATIVE_MODEL_ID),
+			];
+
+			return $properties;
+		}
+
+		if ($this->isSparse()) {
+			// OpenSearch: text_chunking + sparse_encoding processors, weighted tokens of each chunk
+			$properties[self::FIELD_CHUNKS] = ['type' => 'text', 'index' => false];
+			$properties[self::FIELD_CHUNKS_SPARSE] = [
+				'type' => 'nested',
+				'properties' => [
+					'sparse_encoding' => ['type' => 'rank_features'],
+				],
 			];
 
 			return $properties;
@@ -235,11 +262,12 @@ class VectorService {
 					],
 				],
 				[
-					'text_embedding' => [
+					// dense: text_embedding, sparse: sparse_encoding using the document model
+					($this->isSparse() ? 'sparse_encoding' : 'text_embedding') => [
 						'if' => 'ctx.' . self::FIELD_CHUNKS . ' != null',
 						'model_id' => $this->configService->getString(ConfigLexicon::NATIVE_MODEL_ID),
 						'field_map' => [
-							self::FIELD_CHUNKS => self::FIELD_CHUNKS_EMBEDDING,
+							self::FIELD_CHUNKS => $this->isSparse() ? self::FIELD_CHUNKS_SPARSE : self::FIELD_CHUNKS_EMBEDDING,
 						],
 						// a failing model must not prevent the document to be indexed
 						'on_failure' => $onFailure,
@@ -299,6 +327,10 @@ class VectorService {
 				return null;
 			}
 
+			if ($this->isSparse()) {
+				return $this->generateSparseQuery($search, $modelId, $boost);
+			}
+
 			if (!$openSearch) {
 				return [
 					'semantic' => [
@@ -318,7 +350,8 @@ class VectorService {
 						'neural' => [
 							self::FIELD_CHUNKS_EMBEDDING . '.knn' => [
 								'query_text' => $search,
-								'model_id' => $modelId,
+								// asymmetric models encode the queries with a different model
+								'model_id' => $this->configService->getString(ConfigLexicon::NATIVE_QUERY_MODEL_ID) ?: $modelId,
 								'k' => $k,
 							],
 						],
@@ -359,6 +392,38 @@ class VectorService {
 				'inner_hits' => [
 					'size' => 1,
 					'_source' => ['includes' => [self::FIELD_CHUNKS . '.text']],
+				],
+			],
+		];
+	}
+
+	/**
+	 * OpenSearch neural sparse query on the chunks of the documents. The query is encoded by:
+	 *  - an analyzer, for inference-free models (native_query_analyzer, ie. bert-uncased)
+	 *  - the query model of asymmetric models (native_query_model_id, ie. the query encoder of
+	 *    opensearch-neural-sparse-encoding-asym-v1)
+	 *  - the document model otherwise
+	 * The score is a dot product of weighted tokens: the minimum similarity does not apply.
+	 */
+	private function generateSparseQuery(string $search, string $documentModelId, float $boost): array {
+		$neuralSparse = ['query_text' => $search];
+		$analyzer = $this->configService->getString(ConfigLexicon::NATIVE_QUERY_ANALYZER);
+		$queryModelId = $this->configService->getString(ConfigLexicon::NATIVE_QUERY_MODEL_ID);
+		if ($analyzer !== '') {
+			$neuralSparse['analyzer'] = $analyzer;
+		} else {
+			$neuralSparse['model_id'] = ($queryModelId !== '') ? $queryModelId : $documentModelId;
+		}
+
+		return [
+			'nested' => [
+				'path' => self::FIELD_CHUNKS_SPARSE,
+				'score_mode' => 'max',
+				'boost' => $boost,
+				'query' => [
+					'neural_sparse' => [
+						self::FIELD_CHUNKS_SPARSE . '.sparse_encoding' => $neuralSparse,
+					],
 				],
 			],
 		];

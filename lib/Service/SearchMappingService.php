@@ -44,8 +44,9 @@ class SearchMappingService {
 		ISearchRequest $request,
 		IDocumentAccess $access,
 		string $providerId,
+		bool $withVector = true,
 	): array {
-		$query['params'] = $this->generateSearchQueryParams($request, $access, $providerId);
+		$query['params'] = $this->generateSearchQueryParams($request, $access, $providerId, $withVector);
 
 		return $query;
 	}
@@ -63,6 +64,7 @@ class SearchMappingService {
 		ISearchRequest $request,
 		IDocumentAccess $access,
 		string $providerId,
+		bool $withVector = true,
 	): array {
 		$params = [
 			'index' => $this->configService->getElasticIndex(),
@@ -73,7 +75,7 @@ class SearchMappingService {
 
 		$bool = [];
 		if ($request->getSearch() !== '') {
-			$this->generateSearchQueryMust($request, $bool);
+			$this->generateSearchQueryMust($request, $bool, $withVector);
 		}
 
 		$bool['filter'][]['bool']['must'] = ['term' => ['provider' => $providerId]];
@@ -105,9 +107,11 @@ class SearchMappingService {
 	 *
 	 * @throws SearchQueryGenerationException
 	 */
-	private function generateSearchQueryMust(ISearchRequest $request, array &$bool): void {
+	private function generateSearchQueryMust(ISearchRequest $request, array &$bool, bool $withVector = true): void {
 		$fullText = $this->generateSearchQueryContent($request);
-		$vector = $this->vectorService->generateVectorQuery($this->generateSemanticSearch($request->getSearch()));
+		$vector = $withVector
+			? $this->vectorService->generateVectorQuery($this->generateSemanticSearch($request->getSearch()))
+			: null;
 
 		if ($vector === null) {
 			$bool['must']['bool'] = $fullText;
