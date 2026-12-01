@@ -7,10 +7,13 @@
 	  xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
 	<id>fulltextsearch_elasticsearch</id>
 	<name>Full text search - Elasticsearch Platform</name>
-	<summary>Index using ElasticSearch</summary>
+	<summary>Index using Elasticsearch or OpenSearch, with optional vector search</summary>
 	<description><![CDATA[
 
-Extension to the _Full text search_ app to communicate with ElasticSearch.
+Extension to the _Full text search_ app to communicate with Elasticsearch or OpenSearch.
+
+Supports vector (semantic) search, with embeddings generated either by an external
+OpenAI-compatible API, or natively by the search engine (OpenSearch ML Commons / Elasticsearch inference).
 
 ]]>
 	</description>

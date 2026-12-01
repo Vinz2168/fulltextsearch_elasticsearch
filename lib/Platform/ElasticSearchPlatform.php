@@ -12,11 +12,14 @@ namespace OCA\FullTextSearch_Elasticsearch\Platform;
 use Exception;
 use InvalidArgumentException;
 use OCA\FullTextSearch\Exceptions\PlatformTemporaryException;
+use OCA\FullTextSearch_Elasticsearch\Client\OpenSearchClient;
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\AccessIsEmptyException;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\ClientException;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\ConfigurationException;
 use OCA\FullTextSearch_Elasticsearch\Model\IngestPipelineStatus;
+use OCA\FullTextSearch_Elasticsearch\Model\SearchEngine;
+use OCA\FullTextSearch_Elasticsearch\Model\VectorMode;
 use OCA\FullTextSearch_Elasticsearch\Service\ConfigService;
 use OCA\FullTextSearch_Elasticsearch\Service\IndexService;
 use OCA\FullTextSearch_Elasticsearch\Service\SearchService;
@@ -24,6 +27,7 @@ use OCA\FullTextSearch_Elasticsearch\Tools\Traits\TArrayTools;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Elastic\Elasticsearch\Client;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Elastic\Elasticsearch\ClientBuilder;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Elastic\Elasticsearch\Exception\ClientResponseException;
+use OCA\FullTextSearch_Elasticsearch\Vendor\Elastic\Elasticsearch\Exception\ServerResponseException;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Elastic\Transport\Exception\NoNodeAvailableException;
 use OCA\FullTextSearch_Elasticsearch\Vendor\Elastic\Transport\Exception\NoNodeAvailableException as NoNodeAvailableException8;
 use OCA\FullTextSearch_Elasticsearch\Vendor8\Elastic\Elasticsearch\Client as Client8;
@@ -47,7 +51,7 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 
 	use TArrayTools;
 
-	private null|Client|Client8 $client = null;
+	private null|Client|Client8|OpenSearchClient $client = null;
 	private ?IRunner $runner = null;
 	private bool $downgradingES = false;
 
@@ -72,7 +76,7 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 	 * return a unique Id of the platform.
 	 */
 	public function getName(): string {
-		return 'Elasticsearch';
+		return 'Elasticsearch / OpenSearch';
 	}
 
 	/**
@@ -91,12 +95,15 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 				$safeHost .= $parsedHost['user'] . ':' . '********' . '@';
 			}
 			$safeHost .= $parsedHost['host'];
-			$safeHost .= ':' . $parsedHost['port'];
+			if (isset($parsedHost['port'])) {
+				$safeHost .= ':' . $parsedHost['port'];
+			}
 
 			$sanitizedHosts[] = $safeHost;
 		}
 
 		$result[ConfigLexicon::ELASTIC_HOST] = $sanitizedHosts;
+		$result['engine_in_use'] = $this->configService->getEngine()->value;
 
 		return $result;
 	}
@@ -170,6 +177,34 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 	}
 
 	/**
+	 * description of the embedding pipeline on the search engine, null if missing
+	 *
+	 * @throws ClientException
+	 */
+	public function getEmbeddingPipelineDescription(): ?string {
+		return $this->indexService->getEmbeddingPipelineDescription($this->getClient());
+	}
+
+	/**
+	 * @throws ClientException
+	 * @throws ConfigurationException
+	 */
+	public function countDocumentsWithEmbeddingError(): int {
+		return $this->indexService->countDocumentsWithEmbeddingError($this->getClient());
+	}
+
+	public function isVectorIndexOutdated(): bool {
+		return $this->indexService->isVectorIndexOutdated();
+	}
+
+	/**
+	 * @throws ClientException
+	 */
+	public function getEngineInfo(): array {
+		return $this->getClient()->info()->asArray();
+	}
+
+	/**
 	 * resetIndex();
 	 *
 	 * Called when admin wants to remove an index specific to a $provider.
@@ -207,6 +242,11 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 		} catch (NoNodeAvailableException|NoNodeAvailableException8) {
 			throw new PlatformTemporaryException();
 		} catch (Exception $e) {
+			$index = $this->indexDocumentWithoutEmbeddings($document, $e);
+			if ($index !== null) {
+				return $index;
+			}
+
 			$this->manageIndexErrorException($document, $e);
 		}
 
@@ -229,6 +269,34 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 		}
 
 		return $document->getIndex();
+	}
+
+	/**
+	 * With native vector search, the generation of the embeddings by the search engine might fail
+	 * (model or inference endpoint unavailable). Before indexing the document without its content,
+	 * try again without generating the embeddings: the document stays searchable using full-text search.
+	 *
+	 * @return IIndex|null null if not applicable or failed again
+	 */
+	private function indexDocumentWithoutEmbeddings(IIndexDocument $document, Exception $e): ?IIndex {
+		if ($this->configService->getVectorMode() !== VectorMode::NATIVE || $document->getContent() === '') {
+			return null;
+		}
+
+		[, $message] = $this->parseIndexErrorException($e);
+		try {
+			$result = $this->indexService->indexDocument($this->getClient(), $document, 'embeddings not generated: ' . $message);
+		} catch (Exception) {
+			return null;
+		}
+
+		$index = $this->indexService->parseIndexResult($document->getIndex(), $result);
+		$this->updateNewIndexResult(
+			$document->getIndex(), 'indexed without embeddings: ' . $message, 'ok',
+			IRunner::RESULT_TYPE_WARNING
+		);
+
+		return $index;
 	}
 
 	/**
@@ -386,6 +454,12 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 	 */
 	private function connectToElastic(array $hosts): void {
 		$hosts = array_map([$this, 'cleanHost'], $hosts);
+
+		if (!$this->downgradingES && $this->connectToOpenSearch($hosts)) {
+			return;
+		}
+
+		$this->configService->setRuntimeEngine(SearchEngine::ELASTICSEARCH);
 		if ($this->downgradingES) {
 			$cb = ClientBuilder8::create();
 		} else {
@@ -408,6 +482,64 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 
 		$this->client = $cb->build();
 		$this->confirmESVersion();
+	}
+
+	/**
+	 * Use the OpenSearch client if configured, or if the engine is detected as OpenSearch.
+	 * The Elasticsearch client cannot be used with OpenSearch (product check).
+	 *
+	 * @return bool true if connected to OpenSearch
+	 */
+	private function connectToOpenSearch(array $hosts): bool {
+		$engine = $this->configService->getSearchEngine();
+		if ($engine === SearchEngine::ELASTICSEARCH) {
+			return false;
+		}
+
+		$client = $this->buildOpenSearchClient($hosts);
+		if ($engine === SearchEngine::AUTO) {
+			try {
+				$info = $client->info()->asArray();
+			} catch (ClientResponseException|ServerResponseException|NoNodeAvailableException $e) {
+				// let the Elasticsearch client report the error
+				$this->logger->debug('could not detect the search engine', ['exception' => $e]);
+				return false;
+			}
+
+			if (($info['version']['distribution'] ?? '') !== 'opensearch') {
+				return false;
+			}
+		}
+
+		$this->configService->setRuntimeEngine(SearchEngine::OPENSEARCH);
+		$this->client = $client;
+
+		return true;
+	}
+
+	private function buildOpenSearchClient(array $hosts): OpenSearchClient {
+		$auth = null;
+		$cleanHosts = [];
+		foreach ($hosts as $host) {
+			$parsed = parse_url($host);
+			if ($parsed === false || !isset($parsed['host'])) {
+				throw new ConfigurationException('Invalid host: ' . $host);
+			}
+
+			if ($auth === null && (isset($parsed['user']) || isset($parsed['pass']))) {
+				$auth = [rawurldecode($parsed['user'] ?? ''), rawurldecode($parsed['pass'] ?? '')];
+			}
+
+			$cleanHosts[] = ($parsed['scheme'] ?? 'http') . '://' . $parsed['host']
+				. (isset($parsed['port']) ? ':' . $parsed['port'] : '')
+				. rtrim($parsed['path'] ?? '', '/');
+		}
+
+		$allowSelfSignedCert = $this->appConfig->getAppValueBool(ConfigLexicon::ALLOW_SELF_SIGNED_CERT);
+		$verify = $allowSelfSignedCert ? false : $this->certificateManager->getAbsoluteBundlePath();
+		$logger = $this->appConfig->getAppValueBool(ConfigLexicon::ELASTIC_LOGGER_ENABLED) ? $this->logger : null;
+
+		return new OpenSearchClient($cleanHosts, $auth, $verify, 3, $logger);
 	}
 
 	/**
@@ -485,10 +617,10 @@ class ElasticSearchPlatform implements IFullTextSearchPlatform {
 	}
 
 	/**
-	 * @return Client|Client8
+	 * @return Client|Client8|OpenSearchClient
 	 * @throws ClientException
 	 */
-	private function getClient(): Client|Client8 {
+	private function getClient(): Client|Client8|OpenSearchClient {
 		if ($this->client === null) {
 			throw new ClientException('platform not loaded');
 		}

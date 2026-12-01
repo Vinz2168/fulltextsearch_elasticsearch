@@ -11,6 +11,7 @@ namespace OCA\FullTextSearch_Elasticsearch\AppInfo;
 
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\SetupCheck\IngestPipelineSetupCheck;
+use OCA\FullTextSearch_Elasticsearch\SetupCheck\VectorSearchSetupCheck;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -26,6 +27,7 @@ class Application extends App implements IBootstrap {
 	public function register(IRegistrationContext $context): void {
 		$context->registerConfigLexicon(ConfigLexicon::class);
 		$context->registerSetupCheck(IngestPipelineSetupCheck::class);
+		$context->registerSetupCheck(VectorSearchSetupCheck::class);
 	}
 
 	public function boot(IBootContext $context): void {

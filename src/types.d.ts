@@ -7,6 +7,21 @@ export interface IAdminSettingsConfig {
 	elastic_host: string
 	elastic_index: string
 	analyzer_tokenizer: string
+	search_engine: 'auto' | 'elasticsearch' | 'opensearch' | string
+	vector_mode: 'disabled' | 'external' | 'native' | string
+	vector_search_mode: 'hybrid' | 'semantic' | string
+	vector_dimension: number
+	vector_k: number
+	vector_boost: number
+	vector_min_similarity: number
+	vector_chunk_size: number
+	vector_chunk_overlap: number
+	vector_max_chunks: number
+	native_model_id: string
+	embedding_api_url: string
+	/** masked (********) when a key is stored */
+	embedding_api_key: string
+	embedding_model: string
 }
 
 /**

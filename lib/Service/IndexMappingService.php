@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\FullTextSearch_Elasticsearch\Service;
 
+use OCA\FullTextSearch_Elasticsearch\Client\OpenSearchClient;
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\AccessIsEmptyException;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\ConfigurationException;
@@ -22,6 +23,8 @@ use OCA\FullTextSearch_Elasticsearch\Vendor8\Elastic\Elasticsearch\Exception\Mis
 use OCA\FullTextSearch_Elasticsearch\Vendor8\Elastic\Elasticsearch\Exception\ServerResponseException as ServerResponseException8;
 use OCP\AppFramework\Services\IAppConfig;
 use OCP\FullTextSearch\Model\IIndexDocument;
+use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * Class IndexMappingService
@@ -44,11 +47,14 @@ class IndexMappingService {
 	public function __construct(
 		private ConfigService $configService,
 		private readonly IAppConfig $appConfig,
+		private readonly VectorService $vectorService,
+		private readonly EmbeddingService $embeddingService,
+		private readonly LoggerInterface $logger,
 	) {
 	}
 
 	/**
-	 * @param Client|Client8 $client
+	 * @param Client|Client8|OpenSearchClient $client
 	 * @param IIndexDocument $document
 	 *
 	 * @return array
@@ -58,7 +64,11 @@ class IndexMappingService {
 	 * @throws MissingParameterException|MissingParameterException8
 	 * @throws ServerResponseException|ServerResponseException8
 	 */
-	public function indexDocumentNew(Client|Client8 $client, IIndexDocument $document): array {
+	public function indexDocumentNew(
+		Client|Client8|OpenSearchClient $client,
+		IIndexDocument $document,
+		?string $skipEmbeddingsReason = null,
+	): array {
 		$index = [
 			'index'
 				=> [
@@ -69,13 +79,83 @@ class IndexMappingService {
 		];
 
 		$this->onIndexingDocument($document, $index);
+
+		if ($skipEmbeddingsReason !== null) {
+			// the embedding pipeline ignores documents with an embedding error
+			$index['index']['body'][VectorService::FIELD_EMBEDDING_ERROR] = mb_substr($skipEmbeddingsReason, 0, 1000);
+			$result = $client->index($index['index']);
+
+			return $result->asArray();
+		}
+
+		// external embeddings: plain text content can be embedded right away
+		$plainContent = $this->vectorService->isExternal()
+			&& $document->getContent() !== ''
+			&& $document->isContentEncoded() !== IIndexDocument::ENCODED_BASE64;
+		if ($plainContent) {
+			$index['index']['body'] = array_merge(
+				$index['index']['body'],
+				$this->generateExternalEmbeddings($document->getContent())
+			);
+		}
+
 		$result = $client->index($index['index']);
+
+		// external embeddings: base64 content is extracted by the attachment pipeline first,
+		// the extracted text is read back from the index and the embeddings added to the document
+		if ($this->vectorService->isExternal() && !$plainContent && $document->getContent() !== '') {
+			$this->addExternalEmbeddings($client, $index['index']['index'], $index['index']['id']);
+		}
 
 		return $result->asArray();
 	}
 
 	/**
-	 * @param Client|Client8 $client
+	 * generate the chunks and their embeddings. On failure, the document is still indexed
+	 * (searchable using full-text search) and the error is stored in the document.
+	 */
+	private function generateExternalEmbeddings(string $content): array {
+		try {
+			$chunks = $this->embeddingService->chunk($content);
+			$vectors = $this->embeddingService->embed($chunks);
+		} catch (Throwable $e) {
+			$this->logger->warning('could not generate the embeddings of a document', ['exception' => $e]);
+
+			return [VectorService::FIELD_EMBEDDING_ERROR => mb_substr($e->getMessage(), 0, 1000)];
+		}
+
+		$nested = [];
+		foreach ($chunks as $i => $chunk) {
+			$nested[] = ['text' => $chunk, 'embedding' => $vectors[$i]];
+		}
+
+		return [VectorService::FIELD_CHUNKS => $nested];
+	}
+
+	private function addExternalEmbeddings(Client|Client8|OpenSearchClient $client, string $indexName, string $id): void {
+		try {
+			$source = $client->get([
+				'index' => $indexName,
+				'id' => $id,
+				'_source_includes' => 'content',
+			])->asArray();
+			$content = $source['_source']['content'] ?? '';
+			if (!is_string($content) || trim($content) === '') {
+				return;
+			}
+
+			$client->update([
+				'index' => $indexName,
+				'id' => $id,
+				'body' => ['doc' => $this->generateExternalEmbeddings($content)],
+			]);
+		} catch (Throwable $e) {
+			$this->logger->warning('could not add embeddings to document ' . $id, ['exception' => $e]);
+		}
+	}
+
+	/**
+	 * @param Client|Client8|OpenSearchClient $client
 	 * @param IIndexDocument $document
 	 *
 	 * @return array
@@ -85,7 +165,7 @@ class IndexMappingService {
 	 * @throws MissingParameterException|MissingParameterException8
 	 * @throws ServerResponseException|ServerResponseException8
 	 */
-	public function indexDocumentUpdate(Client|Client8 $client, IIndexDocument $document): array {
+	public function indexDocumentUpdate(Client|Client8|OpenSearchClient $client, IIndexDocument $document): array {
 		$index = [
 			'index'
 				=> [
@@ -106,7 +186,7 @@ class IndexMappingService {
 	}
 
 	/**
-	 * @param Client|Client8 $client
+	 * @param Client|Client8|OpenSearchClient $client
 	 * @param string $providerId
 	 * @param string $documentId
 	 *
@@ -114,7 +194,7 @@ class IndexMappingService {
 	 * @throws MissingParameterException|MissingParameterException8
 	 * @throws ServerResponseException|ServerResponseException8
 	 */
-	public function indexDocumentRemove(Client|Client8 $client, string $providerId, string $documentId): void {
+	public function indexDocumentRemove(Client|Client8|OpenSearchClient $client, string $providerId, string $documentId): void {
 		$index = [
 			'index'
 				=> [
@@ -134,9 +214,15 @@ class IndexMappingService {
 	 * @param array $arr
 	 */
 	public function onIndexingDocument(IIndexDocument $document, array &$arr): void {
-		if ($document->getContent() !== ''
-			&& $document->isContentEncoded() === IIndexDocument::ENCODED_BASE64) {
+		if ($document->getContent() === '') {
+			return;
+		}
+
+		if ($document->isContentEncoded() === IIndexDocument::ENCODED_BASE64) {
+			// the attachment pipeline calls the embedding pipeline when native vector search is enabled
 			$arr['index']['pipeline'] = self::INGEST_PIPELINE_ID;
+		} elseif ($this->vectorService->isNative()) {
+			$arr['index']['pipeline'] = VectorService::EMBEDDING_PIPELINE_ID;
 		}
 	}
 
@@ -224,7 +310,7 @@ class IndexMappingService {
 						]
 					]
 				]
-			],
+			] + $this->vectorService->getIndexSettings(),
 			'mappings' => [
 				'dynamic' => true,
 				'properties' => [
@@ -301,7 +387,23 @@ class IndexMappingService {
 			]
 		];
 
+		$params['body']['mappings']['properties'] = array_merge(
+			$params['body']['mappings']['properties'],
+			$this->vectorService->getMappingProperties()
+		);
+
 		return $params;
+	}
+
+	/**
+	 * the description contains the vector settings, so that the pipeline is updated when they change
+	 */
+	public function getIngestPipelineDescription(): string {
+		if (!$this->vectorService->isNative()) {
+			return 'attachment';
+		}
+
+		return 'attachment + ' . $this->vectorService->getEmbeddingPipelineDescription();
 	}
 
 	/**
@@ -317,7 +419,7 @@ class IndexMappingService {
 		}
 
 		$params['body'] = [
-			'description' => 'attachment',
+			'description' => $this->getIngestPipelineDescription(),
 			'version' => self::INGEST_PIPELINE_VERSION,
 			'processors' => [
 				[
@@ -348,6 +450,29 @@ class IndexMappingService {
 			]
 		];
 
+		if ($this->configService->isOpenSearch()) {
+			// OpenSearch forked before Elasticsearch added remove_binary to the attachment processor:
+			// the base64 content is removed by a dedicated processor, before the extracted text replaces it
+			unset($params['body']['processors'][0]['attachment']['remove_binary']);
+			array_splice($params['body']['processors'], 1, 0, [
+				[
+					'remove' => [
+						'field' => 'content',
+						'ignore_failure' => true
+					]
+				]
+			]);
+		}
+
+		if ($this->vectorService->isNative()) {
+			// the extracted text goes through the embedding pipeline
+			$params['body']['processors'][] = [
+				'pipeline' => [
+					'name' => VectorService::EMBEDDING_PIPELINE_ID
+				]
+			];
+		}
+
 		return $params;
 	}
 
@@ -367,6 +492,11 @@ class IndexMappingService {
 			if (!is_array($processor) || count($processor) !== 1) {
 				return true;
 			}
+		}
+
+		if ($this->configService->isOpenSearch()) {
+			return !is_array($processors[0]['attachment'] ?? null)
+				|| (($processors[1]['remove']['field'] ?? null) !== 'content');
 		}
 
 		return (($processors[0]['attachment']['remove_binary'] ?? false) !== true);

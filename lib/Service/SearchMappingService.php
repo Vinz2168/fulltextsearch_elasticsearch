@@ -27,6 +27,7 @@ class SearchMappingService {
 
 	public function __construct(
 		private ConfigService $configService,
+		private VectorService $vectorService,
 	) {
 	}
 
@@ -67,12 +68,12 @@ class SearchMappingService {
 			'index' => $this->configService->getElasticIndex(),
 			'size' => $request->getSize(),
 			'from' => (($request->getPage() - 1) * $request->getSize()),
-			'_source_excludes' => 'content'
+			'_source_excludes' => implode(',', array_merge(['content'], $this->vectorService->getVectorFields()))
 		];
 
 		$bool = [];
 		if ($request->getSearch() !== '') {
-			$bool['must']['bool'] = $this->generateSearchQueryContent($request);
+			$this->generateSearchQueryMust($request, $bool);
 		}
 
 		$bool['filter'][]['bool']['must'] = ['term' => ['provider' => $providerId]];
@@ -96,6 +97,64 @@ class SearchMappingService {
 		$this->improveSearchQuerying($request, $params['body']['query']);
 
 		return $params;
+	}
+
+	/**
+	 * Full-text and/or vector part of the query. Access, provider and tags filters are
+	 * added to the same bool query by the caller, so they apply to vector matches as well.
+	 *
+	 * @throws SearchQueryGenerationException
+	 */
+	private function generateSearchQueryMust(ISearchRequest $request, array &$bool): void {
+		$fullText = $this->generateSearchQueryContent($request);
+		$vector = $this->vectorService->generateVectorQuery($this->generateSemanticSearch($request->getSearch()));
+
+		if ($vector === null) {
+			$bool['must']['bool'] = $fullText;
+			return;
+		}
+
+		// excluded words (-word) apply to all results, whatever matched
+		if (!empty($fullText['must_not'])) {
+			$bool['must_not'] = $fullText['must_not'];
+		}
+		unset($fullText['must_not']);
+
+		if ($this->vectorService->isSemanticOnly()) {
+			$bool['must'] = $vector;
+			return;
+		}
+
+		// hybrid: documents matching the text OR close to the query in the vector space;
+		// documents matching both get the highest score
+		$should = [$vector];
+		if (!empty($fullText)) {
+			array_unshift($should, ['bool' => $fullText]);
+		}
+
+		$bool['must']['bool'] = [
+			'should' => $should,
+			'minimum_should_match' => 1,
+		];
+	}
+
+	/**
+	 * Text used for the vector search: the search without the full-text operators.
+	 * Excluded words (-word) are removed, they are applied as a filter on all results.
+	 */
+	private function generateSemanticSearch(string $search): string {
+		preg_match_all('/[^?]"(?:\\\\.|[^\\\\"])*"|\S+/', " $search ", $words);
+		$kept = [];
+		foreach ($words[0] as $word) {
+			$word = trim($word);
+			if ($word === '' || str_starts_with($word, '-')) {
+				continue;
+			}
+
+			$kept[] = trim(ltrim($word, '+'), '"');
+		}
+
+		return trim(implode(' ', $kept));
 	}
 
 	/**
@@ -405,12 +464,20 @@ class SearchMappingService {
 			$fields[$part] = new stdClass();
 		}
 
-		return [
+		$highlight = [
 			'fields' => $fields,
 			'pre_tags' => [''],
 			'post_tags' => [''],
-			'max_analyzed_offset' => 1000000,
 		];
+
+		// same option, different name on OpenSearch
+		if ($this->configService->isOpenSearch()) {
+			$highlight['max_analyzer_offset'] = 1000000;
+		} else {
+			$highlight['max_analyzed_offset'] = 1000000;
+		}
+
+		return $highlight;
 	}
 
 	/**
@@ -423,7 +490,8 @@ class SearchMappingService {
 	public function getDocumentQuery(string $providerId, string $documentId): array {
 		return [
 			'index' => $this->configService->getElasticIndex(),
-			'id' => $providerId . ':' . $documentId
+			'id' => $providerId . ':' . $documentId,
+			'_source_excludes' => implode(',', $this->vectorService->getVectorFields()),
 		];
 	}
 

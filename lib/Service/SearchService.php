@@ -12,6 +12,7 @@ namespace OCA\FullTextSearch_Elasticsearch\Service;
 use Exception;
 use OC\FullTextSearch\Model\DocumentAccess;
 use OC\FullTextSearch\Model\IndexDocument;
+use OCA\FullTextSearch_Elasticsearch\Client\OpenSearchClient;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\ConfigurationException;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\SearchQueryGenerationException;
 use OCA\FullTextSearch_Elasticsearch\Tools\Traits\TArrayTools;
@@ -38,19 +39,20 @@ class SearchService {
 
 	public function __construct(
 		private SearchMappingService $searchMappingService,
+		private VectorService $vectorService,
 		private LoggerInterface $logger,
 	) {
 	}
 
 	/**
-	 * @param Client|Client8 $client
+	 * @param Client|Client8|OpenSearchClient $client
 	 * @param ISearchResult $searchResult
 	 * @param IDocumentAccess $access
 	 *
 	 * @throws Exception
 	 */
 	public function searchRequest(
-		Client|Client8 $client,
+		Client|Client8|OpenSearchClient $client,
 		ISearchResult $searchResult,
 		IDocumentAccess $access,
 	): void {
@@ -90,7 +92,7 @@ class SearchService {
 	}
 
 	/**
-	 * @param Client|Client8 $client
+	 * @param Client|Client8|OpenSearchClient $client
 	 * @param string $providerId
 	 * @param string $documentId
 	 *
@@ -101,7 +103,7 @@ class SearchService {
 	 * @throws ServerResponseException|ServerResponseException8
 	 */
 	public function getDocument(
-		Client|Client8 $client,
+		Client|Client8|OpenSearchClient $client,
 		string $providerId,
 		string $documentId,
 	): IIndexDocument {
@@ -140,8 +142,9 @@ class SearchService {
 	 */
 	private function getDocumentInfos(IndexDocument $index, array $source): void {
 		$ak = array_keys($source);
+		$ignored = $this->vectorService->getVectorFields();
 		foreach ($ak as $k) {
-			if (str_starts_with($k, 'info_')) {
+			if (str_starts_with($k, 'info_') || in_array($k, $ignored, true)) {
 				continue;
 			}
 			$value = $source[$k];
@@ -201,11 +204,18 @@ class SearchService {
 		$document->setSource($this->get('source', $entry['_source']));
 		$document->setTitle($this->get('title', $entry['_source']));
 
-		$document->setExcerpts(
-			$this->parseSearchEntryExcerpts(
-				(array_key_exists('highlight', $entry)) ? $entry['highlight'] : []
-			)
+		$excerpts = $this->parseSearchEntryExcerpts(
+			(array_key_exists('highlight', $entry)) ? $entry['highlight'] : []
 		);
+
+		// vector match: the closest chunk is used as excerpt when there is no full-text highlight
+		if ($excerpts === []) {
+			foreach ($this->vectorService->parseInnerHitsExcerpts($entry) as $excerpt) {
+				$excerpts[] = ['source' => 'content', 'excerpt' => $excerpt];
+			}
+		}
+
+		$document->setExcerpts($excerpts);
 
 		return $document;
 	}
