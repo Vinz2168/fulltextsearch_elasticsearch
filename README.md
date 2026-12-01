@@ -14,7 +14,7 @@ It allows you to index your content into an Elasticsearch platform.
 ## Compatibility
 
 - Elasticsearch 8 and 9 (8.12 or newer for vector search, 8.15 or newer for native vector search)
-- OpenSearch 2.x (2.13 or newer for native vector search), with the `ingest-attachment` plugin installed
+- OpenSearch 2.x and 3.x (2.13 or newer for native vector search; tested with 2.19 and 3.10), with the `ingest-attachment` plugin installed
 
 The search engine is detected automatically (`search_engine` = `auto`), it can also be forced to
 `elasticsearch` or `opensearch`.
