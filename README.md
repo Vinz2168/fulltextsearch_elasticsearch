@@ -13,7 +13,66 @@ It allows you to index your content into an Elasticsearch platform.
 
 ## Compatibility
 
-- As of version 26.0.0 this app is only compatible with Elasticsearch 8
+- Elasticsearch 8 and 9
+- OpenSearch 2.x (2.13 or newer for native vector search), with the `ingest-attachment` plugin installed
+
+The search engine is detected automatically (`search_engine` = `auto`), it can also be forced to
+`elasticsearch` or `opensearch`.
+
+
+## Vector search
+
+Besides full-text search, documents can be found by meaning, using embeddings: a search for
+_automobile_ finds documents about a _car_. Vector search respects the same access rules as
+full-text search.
+
+| Setting (occ / admin page) | Values |
+|---|---|
+| `vector_mode` | `disabled` (default), `external`, `native` |
+| `vector_search_mode` | `hybrid` (full-text OR vector, default), `semantic` (vector only) |
+| `vector_dimension` | dimension of the vectors produced by the model (not needed for Elasticsearch native) |
+| `vector_min_similarity` | 0–1, documents less similar are ignored. 0 = always return the `vector_k` nearest documents |
+| `vector_k`, `vector_boost` | number of neighbours, weight of the vector part in hybrid mode |
+| `vector_chunk_size`, `vector_chunk_overlap` | documents are split in chunks of words, each chunk is embedded |
+
+### External embedding API
+
+Nextcloud splits the content in chunks and gets their embeddings from any OpenAI-compatible
+`/embeddings` endpoint (OpenAI, Ollama, LocalAI, vLLM, LiteLLM, …). For files, the text extracted by
+the attachment pipeline is read back from the index and the embeddings are added to the document.
+
+```bash
+occ fulltextsearch_elasticsearch:configure '{"vector_mode":"external","embedding_api_url":"http://localhost:11434/v1","embedding_model":"nomic-embed-text","vector_dimension":768}'
+```
+
+`embedding_api_key` is stored as a sensitive value.
+
+### Native pipeline
+
+The search engine generates the embeddings itself, nothing is sent from Nextcloud to an embedding API.
+
+- **OpenSearch**: deploy a model with ML Commons (local or remote connector), then set its id. The
+  app creates an ingest pipeline (`text_chunking` + `text_embedding` processors) and searches using
+  the `neural` query (requires the `neural-search` and `k-NN` plugins, included in the default distribution).
+- **Elasticsearch** (8.15+): create an inference endpoint, then set its id. The content is copied in a
+  `semantic_text` field, Elasticsearch takes care of chunking and embeddings.
+
+```bash
+occ fulltextsearch_elasticsearch:configure '{"vector_mode":"native","native_model_id":"<model id or inference id>","vector_dimension":768}'
+```
+
+### Applying the settings
+
+Changing the vector settings changes the structure of the index (the admin overview shows a warning):
+
+```bash
+occ fulltextsearch:reset
+occ fulltextsearch:index
+```
+
+If an embedding cannot be generated (model or API unavailable), the document is still indexed and
+searchable using full-text search; the error is stored in the `embedding_error` field and reported in
+the admin overview. Run `occ fulltextsearch:index '{"force":true}'` once the issue is fixed.
 
 
 ### Documentation
