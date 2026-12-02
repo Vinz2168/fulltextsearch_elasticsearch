@@ -84,6 +84,20 @@ ignores the documents sharing only marginal tokens with the search.
 
 If the model is unavailable at search time, the search falls back to full-text search.
 
+### Excerpts of vector matches (OpenSearch, native mode)
+
+Documents found by meaning show the best matching chunk as excerpt. To show the relevant
+sentences instead of the beginning of the chunk:
+
+- use smaller chunks (`vector_chunk_size` 100, `vector_chunk_overlap` 20): more precise excerpts,
+  but about 3 times more chunks to encode;
+- or set `native_highlight_model_id` to a sentence highlighting model deployed in ML Commons
+  ([opensearch-semantic-highlighter-v1](https://huggingface.co/opensearch-project/opensearch-semantic-highlighter-v1)),
+  called with `{"question", "context"}` and returning `{"highlights": [{"start", "end"}]}`. This
+  model is trained on questions: it works well with searches like _"Is there a session about blood
+  pressure?"_, but usually selects no sentence for keyword searches, the excerpt is then the
+  beginning of the chunk.
+
 ### Applying the settings
 
 Changing the vector settings changes the structure of the index (the admin overview shows a warning):

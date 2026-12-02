@@ -60,6 +60,7 @@ class ConfigService {
 			ConfigLexicon::NATIVE_QUERY_MODEL_ID => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_QUERY_MODEL_ID),
 			ConfigLexicon::NATIVE_QUERY_ANALYZER => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_QUERY_ANALYZER),
 			ConfigLexicon::VECTOR_SPARSE_MIN_SCORE => $this->appConfig->getAppValueFloat(ConfigLexicon::VECTOR_SPARSE_MIN_SCORE),
+			ConfigLexicon::NATIVE_HIGHLIGHT_MODEL_ID => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_HIGHLIGHT_MODEL_ID),
 			ConfigLexicon::EMBEDDING_API_URL => $this->appConfig->getAppValueString(ConfigLexicon::EMBEDDING_API_URL),
 			ConfigLexicon::EMBEDDING_API_KEY => ($this->getEmbeddingApiKey() === '') ? '' : self::SECRET_MASK,
 			ConfigLexicon::EMBEDDING_MODEL => $this->appConfig->getAppValueString(ConfigLexicon::EMBEDDING_MODEL),
@@ -97,6 +98,7 @@ class ConfigService {
 				case ConfigLexicon::NATIVE_MODEL_ID:
 				case ConfigLexicon::NATIVE_QUERY_MODEL_ID:
 				case ConfigLexicon::NATIVE_QUERY_ANALYZER:
+				case ConfigLexicon::NATIVE_HIGHLIGHT_MODEL_ID:
 				case ConfigLexicon::EMBEDDING_API_URL:
 				case ConfigLexicon::EMBEDDING_MODEL:
 					$this->appConfig->setAppValueString($k, trim((string)$save[$k]));

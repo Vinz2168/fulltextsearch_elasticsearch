@@ -9,12 +9,14 @@ declare(strict_types=1);
 
 namespace OCA\FullTextSearch_Elasticsearch\Service;
 
+use OCA\FullTextSearch_Elasticsearch\Client\OpenSearchClient;
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Exceptions\EmbeddingException;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorMode;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorSearchMode;
 use OCA\FullTextSearch_Elasticsearch\Model\VectorType;
 use Psr\Log\LoggerInterface;
+use Throwable;
 
 /**
  * Everything related to vector (semantic) search: mapping, native ingest pipeline and queries.
@@ -494,6 +496,44 @@ class VectorService {
 	}
 
 	/**
+	 * Keep only the sentences of a chunk that are relevant to the search, using a sentence
+	 * highlighting model deployed in ML Commons (ie. opensearch-semantic-highlighter-v1).
+	 * The model is called with {"question", "context"} and returns the character offsets of the
+	 * relevant sentences: {"highlights": [{"start", "end"}]}.
+	 *
+	 * @return string|null null if not configured, failing, or no sentence selected by the model
+	 */
+	public function highlightChunk(OpenSearchClient $client, string $search, string $chunk): ?string {
+		$modelId = $this->configService->getString(ConfigLexicon::NATIVE_HIGHLIGHT_MODEL_ID);
+		if ($modelId === '' || !$this->isNative() || trim($search) === '' || trim($chunk) === '') {
+			return null;
+		}
+
+		try {
+			$result = $client->request('POST', '/_plugins/_ml/models/' . $client->encode($modelId) . '/_predict', [
+				'body' => ['parameters' => ['inputs' => ['question' => $search, 'context' => $chunk]]],
+			])->asArray();
+		} catch (Throwable $e) {
+			$this->logger->warning('sentence highlighting failed, the excerpt is the beginning of the chunk', ['exception' => $e]);
+			return null;
+		}
+
+		$output = $result['inference_results'][0]['output'][0] ?? [];
+		$highlights = $output['dataAsMap']['highlights'] ?? $output['dataAsMap']['response'] ?? [];
+		$sentences = [];
+		foreach (is_array($highlights) ? $highlights : [] as $highlight) {
+			$start = (int)($highlight['start'] ?? -1);
+			$end = (int)($highlight['end'] ?? -1);
+			if ($start >= 0 && $end > $start) {
+				$sentences[] = trim(mb_substr($chunk, $start, $end - $start));
+			}
+		}
+
+		$sentences = array_filter($sentences);
+		return ($sentences === []) ? null : implode(' … ', $sentences);
+	}
+
+	/**
 	 * the best matching chunk of each document, returned as excerpt
 	 */
 	private function generateChunkInnerHits(string $path): array {
@@ -515,7 +555,7 @@ class VectorService {
 				$source = $hit['_source'] ?? [];
 				$text = $source['text'] ?? $source[$path]['text'] ?? null;
 				if (is_string($text) && trim($text) !== '') {
-					$excerpts[] = mb_substr(trim($text), 0, 500);
+					$excerpts[] = trim($text);
 				}
 			}
 		}

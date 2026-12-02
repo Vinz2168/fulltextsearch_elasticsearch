@@ -85,7 +85,9 @@ class SearchService {
 		$this->updateSearchResult($searchResult, $result->asArray());
 
 		foreach ($result['hits']['hits'] as $entry) {
-			$searchResult->addDocument($this->parseSearchEntry($entry, $access->getViewerId()));
+			$searchResult->addDocument(
+				$this->parseSearchEntry($entry, $access->getViewerId(), $client, $searchResult->getRequest()->getSearch())
+			);
 		}
 
 		$this->logger->debug('Search Result', ['searchResult' => $searchResult]);
@@ -219,7 +221,12 @@ class SearchService {
 	 *
 	 * @return IIndexDocument
 	 */
-	private function parseSearchEntry(array $entry, string $viewerId): IIndexDocument {
+	private function parseSearchEntry(
+		array $entry,
+		string $viewerId,
+		Client|Client8|OpenSearchClient|null $client = null,
+		string $search = '',
+	): IIndexDocument {
 		$access = new DocumentAccess();
 		$access->setViewerId($viewerId);
 
@@ -239,6 +246,11 @@ class SearchService {
 		// vector match: the closest chunk is used as excerpt when there is no full-text highlight
 		if ($excerpts === []) {
 			foreach ($this->vectorService->parseInnerHitsExcerpts($entry) as $excerpt) {
+				// optional: only the sentences of the chunk relevant to the search
+				$highlighted = ($client instanceof OpenSearchClient)
+					? $this->vectorService->highlightChunk($client, $search, $excerpt)
+					: null;
+				$excerpt = $highlighted ?? mb_substr($excerpt, 0, 500);
 				$excerpts[] = ['source' => 'content', 'excerpt' => $excerpt];
 			}
 		}
