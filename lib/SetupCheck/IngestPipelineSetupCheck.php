@@ -12,6 +12,7 @@ namespace OCA\FullTextSearch_Elasticsearch\SetupCheck;
 use OCA\FullTextSearch_Elasticsearch\ConfigLexicon;
 use OCA\FullTextSearch_Elasticsearch\Model\IngestPipelineStatus;
 use OCA\FullTextSearch_Elasticsearch\Platform\ElasticSearchPlatform;
+use OCA\FullTextSearch_Elasticsearch\Service\ConfigService;
 use OCP\AppFramework\Services\IAppConfig;
 use OCP\IL10N;
 use OCP\SetupCheck\ISetupCheck;
@@ -29,6 +30,7 @@ class IngestPipelineSetupCheck implements ISetupCheck {
 		private readonly IL10N $l10n,
 		private readonly IAppConfig $appConfig,
 		private readonly ElasticSearchPlatform $platform,
+		private readonly ConfigService $configService,
 		private readonly LoggerInterface $logger,
 	) {
 	}
@@ -38,12 +40,12 @@ class IngestPipelineSetupCheck implements ISetupCheck {
 	}
 
 	public function getName(): string {
-		return $this->l10n->t('Elasticsearch content extraction');
+		return $this->l10n->t('Content extraction of the full-text search');
 	}
 
 	public function run(): SetupResult {
 		if ($this->appConfig->getAppValueString(ConfigLexicon::ELASTIC_HOST) === '') {
-			return SetupResult::success($this->l10n->t('Elasticsearch is not configured.'));
+			return SetupResult::success($this->l10n->t('The search engine (Elasticsearch or OpenSearch) is not configured.'));
 		}
 
 		try {
@@ -67,22 +69,22 @@ class IngestPipelineSetupCheck implements ISetupCheck {
 				}
 			}
 		} catch (Throwable $e) {
-			$this->logger->warning('Could not check the Elasticsearch ingest pipeline', ['exception' => $e]);
+			$this->logger->warning('Could not check the ingest pipeline of the search engine', ['exception' => $e]);
 
 			return SetupResult::warning(
-				$this->l10n->t('Could not check the ingest pipeline on Elasticsearch: %s', [$e->getMessage()])
+				$this->l10n->t('Could not check the ingest pipeline on %1$s: %2$s', [$this->configService->getEngineLabel(), $e->getMessage()])
 			);
 		}
 
 		return match ($status) {
 			IngestPipelineStatus::MISSING => SetupResult::warning(
-				$this->l10n->t('The ingest pipeline is missing on Elasticsearch, the content of documents cannot be indexed. Create it by running "%s".', ['occ fulltextsearch:index'])
+				$this->l10n->t('The ingest pipeline is missing on %1$s, the content of documents cannot be indexed. Create it by running "%2$s".', [$this->configService->getEngineLabel(), 'occ fulltextsearch:index'])
 			),
 			IngestPipelineStatus::INCOMPATIBLE => SetupResult::warning(
-				$this->l10n->t('The ingest pipeline on Elasticsearch is outdated. Update it and index all documents again by running "%s".', [self::REINDEX_COMMAND])
+				$this->l10n->t('The ingest pipeline on %1$s is outdated. Update it and index all documents again by running "%2$s".', [$this->configService->getEngineLabel(), self::REINDEX_COMMAND])
 			),
 			IngestPipelineStatus::OUTDATED => SetupResult::success(
-				$this->l10n->t('The ingest pipeline on Elasticsearch will be updated on the next run of "%s".', ['occ fulltextsearch:index'])
+				$this->l10n->t('The ingest pipeline on %1$s will be updated on the next run of "%2$s".', [$this->configService->getEngineLabel(), 'occ fulltextsearch:index'])
 			),
 			IngestPipelineStatus::CURRENT => SetupResult::success(),
 		};

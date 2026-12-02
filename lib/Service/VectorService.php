@@ -24,9 +24,12 @@ use Psr\Log\LoggerInterface;
  * | mode     | engine        | fields                                                                         |
  * |----------|---------------|--------------------------------------------------------------------------------|
  * | external | both          | content_chunks: nested { text, embedding: knn_vector / dense_vector }          |
- * | native   | OpenSearch    | content_chunks: [text] + content_chunks_embedding: nested { knn: knn_vector }  |
+ * | native   | OpenSearch    | content_chunks_embedding: nested { text, knn: knn_vector }                     |
  * | native   | Elasticsearch | content_semantic: semantic_text (chunking + embedding done by Elasticsearch)   |
- * | native   | OpenSearch    | sparse: content_chunks: [text] + content_chunks_sparse: nested { sparse_encoding: rank_features } |
+ * | native   | OpenSearch    | sparse: content_chunks_sparse: nested { text, sparse_encoding: rank_features } |
+ *
+ * In native mode, the text_chunking processor writes the chunks in content_chunks, then a script
+ * moves the text of each chunk next to its vector: the best chunk is returned as excerpt.
  */
 class VectorService {
 	public const FIELD_CHUNKS = 'content_chunks';
@@ -39,7 +42,10 @@ class VectorService {
 	public const EMBEDDING_PIPELINE_ID = 'nextcloud_embedding';
 
 	/** bump whenever generateEmbeddingPipeline() changes, so that the pipeline is updated */
-	public const EMBEDDING_PIPELINE_VERSION = 1;
+	public const EMBEDDING_PIPELINE_VERSION = 2;
+
+	/** bump whenever the structure of the vector fields changes in native mode on OpenSearch */
+	private const NATIVE_OPENSEARCH_LAYOUT = 'chunk-text-v2';
 
 	public function __construct(
 		private readonly ConfigService $configService,
@@ -103,6 +109,9 @@ class VectorService {
 		}
 		if ($this->isNative()) {
 			$parts[] = $this->configService->getString(ConfigLexicon::NATIVE_MODEL_ID);
+			if ($this->configService->isOpenSearch()) {
+				$parts[] = self::NATIVE_OPENSEARCH_LAYOUT;
+			}
 		} else {
 			$parts[] = $this->configService->getString(ConfigLexicon::EMBEDDING_MODEL);
 		}
@@ -150,6 +159,7 @@ class VectorService {
 			$properties[self::FIELD_CHUNKS_SPARSE] = [
 				'type' => 'nested',
 				'properties' => [
+					'text' => ['type' => 'text', 'index' => false],
 					'sparse_encoding' => ['type' => 'rank_features'],
 				],
 			];
@@ -163,6 +173,7 @@ class VectorService {
 			$properties[self::FIELD_CHUNKS_EMBEDDING] = [
 				'type' => 'nested',
 				'properties' => [
+					'text' => ['type' => 'text', 'index' => false],
 					'knn' => $this->generateVectorFieldMapping(),
 				],
 			];
@@ -273,6 +284,29 @@ class VectorService {
 						'on_failure' => $onFailure,
 					],
 				],
+				[
+					// move the text of each chunk next to its vector, to return the best chunk as excerpt
+					'script' => [
+						'lang' => 'painless',
+						'source' => <<<'PAINLESS'
+							if (ctx.containsKey(params.chunks) && ctx[params.chunks] instanceof List
+								&& ctx.containsKey(params.vectors) && ctx[params.vectors] instanceof List) {
+								List chunks = ctx[params.chunks];
+								List vectors = ctx[params.vectors];
+								for (int i = 0; i < vectors.size() && i < chunks.size(); i++) {
+									if (vectors[i] instanceof Map) {
+										vectors[i].text = chunks[i];
+									}
+								}
+							}
+							ctx.remove(params.chunks);
+							PAINLESS,
+						'params' => [
+							'chunks' => self::FIELD_CHUNKS,
+							'vectors' => $this->isSparse() ? self::FIELD_CHUNKS_SPARSE : self::FIELD_CHUNKS_EMBEDDING,
+						],
+					],
+				],
 			];
 		}
 
@@ -356,6 +390,7 @@ class VectorService {
 							],
 						],
 					], $minSimilarity),
+					'inner_hits' => $this->generateChunkInnerHits(self::FIELD_CHUNKS_EMBEDDING),
 				],
 			];
 		}
@@ -389,10 +424,7 @@ class VectorService {
 				'boost' => $boost,
 				'query' => $knn,
 				// the best matching chunk is returned as excerpt
-				'inner_hits' => [
-					'size' => 1,
-					'_source' => ['includes' => [self::FIELD_CHUNKS . '.text']],
-				],
+				'inner_hits' => $this->generateChunkInnerHits(self::FIELD_CHUNKS),
 			],
 		];
 	}
@@ -434,6 +466,7 @@ class VectorService {
 				'score_mode' => 'max',
 				'boost' => $boost,
 				'query' => $query,
+				'inner_hits' => $this->generateChunkInnerHits(self::FIELD_CHUNKS_SPARSE),
 			],
 		];
 	}
@@ -461,18 +494,29 @@ class VectorService {
 	}
 
 	/**
+	 * the best matching chunk of each document, returned as excerpt
+	 */
+	private function generateChunkInnerHits(string $path): array {
+		return [
+			'size' => 1,
+			'_source' => ['includes' => [$path . '.text']],
+		];
+	}
+
+	/**
 	 * Extract the best matching chunk from the inner hits of a search result
 	 *
 	 * @return string[]
 	 */
 	public function parseInnerHitsExcerpts(array $entry): array {
-		$hits = $entry['inner_hits'][self::FIELD_CHUNKS]['hits']['hits'] ?? [];
 		$excerpts = [];
-		foreach ($hits as $hit) {
-			$source = $hit['_source'] ?? [];
-			$text = $source['text'] ?? $source[self::FIELD_CHUNKS]['text'] ?? null;
-			if (is_string($text) && $text !== '') {
-				$excerpts[] = mb_substr($text, 0, 500);
+		foreach ([self::FIELD_CHUNKS, self::FIELD_CHUNKS_EMBEDDING, self::FIELD_CHUNKS_SPARSE] as $path) {
+			foreach ($entry['inner_hits'][$path]['hits']['hits'] ?? [] as $hit) {
+				$source = $hit['_source'] ?? [];
+				$text = $source['text'] ?? $source[$path]['text'] ?? null;
+				if (is_string($text) && trim($text) !== '') {
+					$excerpts[] = mb_substr(trim($text), 0, 500);
+				}
 			}
 		}
 

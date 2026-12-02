@@ -209,7 +209,7 @@ class IndexService {
 		if ($status === IngestPipelineStatus::INCOMPATIBLE) {
 			$this->appConfig->setAppValueBool(ConfigLexicon::REINDEX_REQUIRED, true);
 			$this->logger->warning(
-				'The ingest pipeline on Elasticsearch has been updated, existing documents need to be indexed again using '
+				'The ingest pipeline on the search engine has been updated, existing documents need to be indexed again using '
 				. '"occ fulltextsearch:index \'{"force":true}\'"'
 			);
 		}

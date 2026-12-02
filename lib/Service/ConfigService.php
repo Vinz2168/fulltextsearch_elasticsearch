@@ -172,6 +172,13 @@ class ConfigService {
 		return ($engine === SearchEngine::AUTO) ? SearchEngine::ELASTICSEARCH : $engine;
 	}
 
+	/**
+	 * name of the engine in use, for messages displayed to the admin
+	 */
+	public function getEngineLabel(): string {
+		return $this->isOpenSearch() ? 'OpenSearch' : 'Elasticsearch';
+	}
+
 	public function isOpenSearch(): bool {
 		return $this->getEngine() === SearchEngine::OPENSEARCH;
 	}
