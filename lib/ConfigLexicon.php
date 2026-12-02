@@ -51,6 +51,8 @@ class ConfigLexicon implements ILexicon {
 	public const NATIVE_QUERY_MODEL_ID = 'native_query_model_id';
 	/** OpenSearch sparse: analyzer tokenizing the queries of inference-free models (ie. bert-uncased) */
 	public const NATIVE_QUERY_ANALYZER = 'native_query_analyzer';
+	/** OpenSearch sparse: minimum score (dot product of weighted tokens) of a chunk, 0 to disable */
+	public const VECTOR_SPARSE_MIN_SCORE = 'vector_sparse_min_score';
 	/** OpenAI-compatible embedding API (external mode) */
 	public const EMBEDDING_API_URL = 'embedding_api_url';
 	public const EMBEDDING_API_KEY = 'embedding_api_key';
@@ -87,6 +89,7 @@ class ConfigLexicon implements ILexicon {
 			new Entry(key: self::VECTOR_TYPE, type: ValueType::STRING, defaultRaw: 'dense', definition: 'dense or sparse vectors (sparse requires OpenSearch and the native mode)', lazy: true),
 			new Entry(key: self::NATIVE_QUERY_MODEL_ID, type: ValueType::STRING, defaultRaw: '', definition: 'OpenSearch model id encoding the queries, if different from native_model_id (asymmetric models)', lazy: true),
 			new Entry(key: self::NATIVE_QUERY_ANALYZER, type: ValueType::STRING, defaultRaw: '', definition: 'OpenSearch sparse: analyzer used for the queries of inference-free models, instead of a model', lazy: true),
+			new Entry(key: self::VECTOR_SPARSE_MIN_SCORE, type: ValueType::FLOAT, defaultRaw: 0.1, definition: 'sparse vectors: minimum score of a matching chunk, ignores documents sharing only marginal tokens with the query (0 to disable)', lazy: true),
 			new Entry(key: self::EMBEDDING_API_URL, type: ValueType::STRING, defaultRaw: '', definition: 'base url of an OpenAI-compatible embedding API (ie. http://localhost:11434/v1)', lazy: true),
 			new Entry(key: self::EMBEDDING_API_KEY, type: ValueType::STRING, defaultRaw: '', definition: 'API key of the embedding API', lazy: true, flags: IAppConfig::FLAG_SENSITIVE),
 			new Entry(key: self::EMBEDDING_MODEL, type: ValueType::STRING, defaultRaw: '', definition: 'embedding model name', lazy: true),

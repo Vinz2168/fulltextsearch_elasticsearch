@@ -79,7 +79,8 @@ occ fulltextsearch_elasticsearch:configure '{"vector_mode":"native","vector_type
 ```
 
 `native_query_model_id` also works with asymmetric dense models. The score of sparse vectors is a
-dot product, `vector_min_similarity` does not apply to them.
+dot product, `vector_min_similarity` does not apply to them: `vector_sparse_min_score` (default 0.1)
+ignores the documents sharing only marginal tokens with the search.
 
 If the model is unavailable at search time, the search falls back to full-text search.
 

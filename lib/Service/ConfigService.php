@@ -59,6 +59,7 @@ class ConfigService {
 			ConfigLexicon::VECTOR_TYPE => $this->getVectorType()->value,
 			ConfigLexicon::NATIVE_QUERY_MODEL_ID => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_QUERY_MODEL_ID),
 			ConfigLexicon::NATIVE_QUERY_ANALYZER => $this->appConfig->getAppValueString(ConfigLexicon::NATIVE_QUERY_ANALYZER),
+			ConfigLexicon::VECTOR_SPARSE_MIN_SCORE => $this->appConfig->getAppValueFloat(ConfigLexicon::VECTOR_SPARSE_MIN_SCORE),
 			ConfigLexicon::EMBEDDING_API_URL => $this->appConfig->getAppValueString(ConfigLexicon::EMBEDDING_API_URL),
 			ConfigLexicon::EMBEDDING_API_KEY => ($this->getEmbeddingApiKey() === '') ? '' : self::SECRET_MASK,
 			ConfigLexicon::EMBEDDING_MODEL => $this->appConfig->getAppValueString(ConfigLexicon::EMBEDDING_MODEL),
@@ -82,6 +83,7 @@ class ConfigService {
 					break;
 
 				case ConfigLexicon::VECTOR_BOOST:
+				case ConfigLexicon::VECTOR_SPARSE_MIN_SCORE:
 					$this->appConfig->setAppValueFloat($k, max(0.0, (float)$save[$k]));
 					break;
 

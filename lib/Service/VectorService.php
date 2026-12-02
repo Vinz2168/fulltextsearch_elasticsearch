@@ -403,7 +403,9 @@ class VectorService {
 	 *  - the query model of asymmetric models (native_query_model_id, ie. the query encoder of
 	 *    opensearch-neural-sparse-encoding-asym-v1)
 	 *  - the document model otherwise
-	 * The score is a dot product of weighted tokens: the minimum similarity does not apply.
+	 * The score is a dot product of weighted tokens, not a similarity between 0 and 1: chunks are
+	 * filtered using vector_sparse_min_score instead. Learned sparse models expand the documents
+	 * with many related tokens, a lot of documents share at least one marginal token with a query.
 	 */
 	private function generateSparseQuery(string $search, string $documentModelId, float $boost): array {
 		$neuralSparse = ['query_text' => $search];
@@ -415,16 +417,23 @@ class VectorService {
 			$neuralSparse['model_id'] = ($queryModelId !== '') ? $queryModelId : $documentModelId;
 		}
 
+		$query = [
+			'neural_sparse' => [
+				self::FIELD_CHUNKS_SPARSE . '.sparse_encoding' => $neuralSparse,
+			],
+		];
+
+		$minScore = $this->configService->getFloat(ConfigLexicon::VECTOR_SPARSE_MIN_SCORE);
+		if ($minScore > 0) {
+			$query = ['function_score' => ['query' => $query, 'min_score' => $minScore]];
+		}
+
 		return [
 			'nested' => [
 				'path' => self::FIELD_CHUNKS_SPARSE,
 				'score_mode' => 'max',
 				'boost' => $boost,
-				'query' => [
-					'neural_sparse' => [
-						self::FIELD_CHUNKS_SPARSE . '.sparse_encoding' => $neuralSparse,
-					],
-				],
+				'query' => $query,
 			],
 		];
 	}

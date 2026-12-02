@@ -116,6 +116,7 @@
 						@blur="saveSettings" />
 
 					<NcInputField
+						v-if="!isSparse"
 						v-model="config.vector_k"
 						type="number"
 						min="1"
@@ -131,6 +132,16 @@
 						step="0.05"
 						:label="t('fulltextsearch_elasticsearch', 'Minimum similarity')"
 						:helperText="t('fulltextsearch_elasticsearch', 'Between 0 and 1. Documents less similar to the search are ignored. With 0, the nearest documents are always returned, even when unrelated. The right value depends on the model (often between 0.3 and 0.7).')"
+						@blur="saveSettings" />
+
+					<NcInputField
+						v-if="isSparse"
+						v-model="config.vector_sparse_min_score"
+						type="number"
+						min="0"
+						step="0.05"
+						:label="t('fulltextsearch_elasticsearch', 'Minimum score (sparse)')"
+						:helperText="t('fulltextsearch_elasticsearch', 'Documents sharing only marginal tokens with the search are ignored. 0 returns every document with at least one token in common.')"
 						@blur="saveSettings" />
 
 					<NcInputField
@@ -289,6 +300,7 @@ async function saveSettings(): Promise<void> {
 				vector_type: config.value.vector_type,
 				native_query_model_id: config.value.native_query_model_id,
 				native_query_analyzer: config.value.native_query_analyzer,
+				vector_sparse_min_score: Number(config.value.vector_sparse_min_score),
 				embedding_api_url: config.value.embedding_api_url,
 				embedding_api_key: config.value.embedding_api_key,
 				embedding_model: config.value.embedding_model,
