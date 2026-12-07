@@ -84,6 +84,15 @@ ignores the documents sharing only marginal tokens with the search.
 
 If the model is unavailable at search time, the search falls back to full-text search.
 
+### Multilingual search
+
+The sparse models and the highlighter above are trained on English. For other languages use a
+multilingual dense model, for example
+[multilingual-e5-base](https://huggingface.co/intfloat/multilingual-e5-base) as document and query
+model (`vector_type` `dense`, `vector_dimension` 768): searches also find documents written in
+another language. See [docs/model-servers](docs/model-servers/README.md#multilingual-search-multilingual-e5)
+for a reference server, which also offers multilingual sentence highlighting.
+
 ### Excerpts of vector matches (OpenSearch, native mode)
 
 Documents found by meaning show the best matching chunk as excerpt. To show the relevant
